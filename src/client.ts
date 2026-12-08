@@ -141,15 +141,22 @@ export class RosettaClient {
           body: JSON.stringify(body),
           signal: controller.signal,
         });
+        // The timeout also covers reading the body: a server can send the
+        // headers and then stall.
+        const text = await resp.text();
         clearTimeout(timer);
 
-        const text = await resp.text();
         let parsed: unknown;
         try {
           parsed = text.length > 0 ? JSON.parse(text) : undefined;
         } catch {
-          // Non-JSON response — surface as HttpError, no retry.
-          throw new HttpError(endpoint, resp.status, resp.statusText, text);
+          // A successful response must be JSON. A failed one may not be, e.g.
+          // a proxy's HTML 502/504 page while the node restarts: leave it to
+          // the status handling below, which retries 5xx.
+          if (resp.ok) {
+            throw new HttpError(endpoint, resp.status, resp.statusText, text);
+          }
+          parsed = undefined;
         }
 
         if (!resp.ok) {
